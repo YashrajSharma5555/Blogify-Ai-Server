@@ -1,0 +1,318 @@
+# from dotenv import load_dotenv
+# import os
+# from tools import get_blogs,Available_tools
+# import json
+# from pydantic import BaseModel, ValidationError, Field
+# import re
+# from openai import OpenAI
+
+# # Load environment variables from .env file
+# load_dotenv()
+
+
+# client = OpenAI()
+
+
+
+# class ModelStep(BaseModel):
+#     step: str = Field(..., description="The current reasoning step")
+#     content: str = Field(..., description="Explanation or reasoning text")
+#     tool_name: str | None = Field(None, description="If step=Tool, the name of the tool")
+#     param: str | None = Field(None, description="If step=Tool, the parameter/query for that tool")
+
+
+# def extract_json_objects(text):
+#     """Extract all JSON objects from a string."""
+#     matches = re.findall(r'\{.*?\}', text, re.DOTALL)
+#     objs = []
+#     for m in matches:
+#         try:
+#             objs.append(json.loads(m))
+#         except json.JSONDecodeError:
+#             continue
+#     return objs  # returns a list of parsed JSON objects
+
+
+
+
+# SYSTEM_PROMPT = """
+# You are a helpful assistant that helps people find information.
+
+# If the user asks for  his blogs which he posted earlier then, check for an available tools related to blogs.
+# If the tool is available, use it; otherwise say:
+# "I am sorry, I don't have the information you are looking for."
+
+# If the user asks about something else, respond accordingly.
+
+# Once you have produced the Answer step, stop generating. Do not output any code or unrelated text.
+
+
+# Always respond **strictly** in this JSON format:
+# {
+#   "step": "<Start | Plan | Tool | Answer>",
+#   "content": "<reasoning or explanation>",
+#   "tool_name": "<optional>",
+# }
+
+
+# for tool_name check the available tools
+# available_Tools = [
+# "get_blogs()"
+# ]
+# Follow this sequence of reasoning:
+# 1. Start  → 2. Plan (may repeat) → 3. Tool (if needed) → 4. Answer
+
+# Example:
+# User: "Give me my blogs"
+
+# Start:
+# {
+#       "step": "Start",
+#     "content": "Sure! I will first think about how to find your blogs ."
+# }
+# Plan:
+# {
+#   "step": "Plan",
+
+#     "content": "I should check if I have any tool for finding your blogs."
+# }
+# Plan:
+# {
+#   "step": "Plan",
+
+#     "content": "Yes, I have the get_blogs tool available."
+# }
+
+# Tool:
+# {
+#   "step": "Tool",
+
+#     "content": "I will use the get_blogs tool .",
+#   "tool_name": "get_blogs",
+
+# }
+# Answer:
+# {
+#   "step": "Answer",
+
+#     "content": "Here are your blogs: <response from tool>"
+# }
+# """
+
+
+
+# def model_response(prompt: str):
+
+#     message_history = [{"role": "system", "content": SYSTEM_PROMPT},
+#                 {"role": "user", "content": prompt}]
+
+#     while True:
+#         completion = client.chat.completions.create(
+#             model = "gpt-4o-mini",
+#             messages=message_history,
+            
+#         )
+
+
+#         raw_response = completion.choices[0].message.content
+#         print("\n\nrawResp",raw_response)
+
+#         message_history.append({"role":"system", "content":raw_response})
+
+#         parsed_response = extract_json_objects(raw_response)
+
+#         print("\n\nparsedResp",parsed_response)
+
+#         for result in parsed_response:
+#             step = result.get("step")
+#             content = result.get("content")
+
+#             if step == "Start" or step == "Plan":
+#                 print("\n\n",content)
+#                 continue
+
+#             if step == "Tool":
+#                 tool = result.get("tool_name")
+#                 tool_func = Available_tools.get(tool)
+#                 tool_response = tool_func()
+
+#                 print(f"\n\ncalling tool {tool_func} , Got Response --> {tool_response} ")
+
+#                 message_history.append({"role":"assistant" , "content":tool_response})
+#                 message_history.append({
+#                     "role": "system",
+#                     "content": "Tool executed. Please continue to Answer step next."
+#                 })
+#                 continue
+
+#             if step == "Answer":
+#                 print(f"\n\nFinal Answer {content}")
+#                 return content
+
+# model_response("give me my blogs")
+
+# # print(completion.choices[0].message)
+
+
+
+from dotenv import load_dotenv
+import os
+from tools import get_blogs,Available_tools
+import json
+from pydantic import BaseModel, ValidationError, Field
+import re
+from openai import OpenAI
+from prompts import SYSTEM_PROMPT
+import inspect
+# Load environment variables from .env file
+load_dotenv()
+
+
+client = OpenAI(
+    api_key="AIzaSyDw_EgcR225dUwWglzu1756HiAoI5IZvrI",
+    base_url="https://generativelanguage.googleapis.com/v1beta/openai/"
+)
+
+
+# client = OpenAI()
+
+class ModelStep(BaseModel):
+    step: str = Field(..., description="The current reasoning step")
+    content: str = Field(..., description="Explanation or reasoning text")
+    tool_name: str | None = Field(None, description="If step=Tool, the name of the tool")
+    param: str | None = Field(None, description="If step=Tool, the parameter/query for that tool")
+
+
+# def extract_json_objects(text):
+#     """Extract all JSON objects from a string."""
+#     matches = re.findall(r'\{.*?\}', text, re.DOTALL)
+#     objs = []
+#     for m in matches:
+#         try:
+#             objs.append(json.loads(m))
+#         except json.JSONDecodeError:
+#             continue
+#     return objs  # returns a list of parsed JSON objects
+
+def extract_json_objects(text):
+    """Attempt to extract JSON objects from text robustly."""
+    if not text or not isinstance(text, str):
+        return []
+    # find balanced curly-brace blocks using a simple approach:
+    matches = []
+    stack = []
+    start_idx = None
+    for i, ch in enumerate(text):
+        if ch == '{':
+            if start_idx is None:
+                start_idx = i
+            stack.append('{')
+        elif ch == '}':
+            if stack:
+                stack.pop()
+                if not stack and start_idx is not None:
+                    matches.append(text[start_idx:i+1])
+                    start_idx = None
+    objs = []
+    for m in matches:
+        try:
+            objs.append(json.loads(m))
+        except json.JSONDecodeError:
+            # ignore invalid json blocks
+            continue
+    return objs
+
+def model_response(prompt: str):
+
+    message_history = [{"role": "system", "content": SYSTEM_PROMPT},
+                {"role": "user", "content": prompt}]
+
+    while True:
+        completion = client.chat.completions.create(
+            model = "gemini-2.5-flash",
+            # model = "gpt-4o-mini",
+            messages=message_history,
+            
+        )
+
+
+        raw_response = completion.choices[0].message.content
+        print("\n\nrawResp",raw_response)
+
+        if not raw_response or not isinstance(raw_response, str):
+            print(f"⚠️ Warning: Model returned empty or invalid response: {raw_response}")
+            continue
+
+        message_history.append({"role":"system", "content":str(raw_response)})
+
+        parsed_response = extract_json_objects(raw_response)
+        if not parsed_response:
+        # fallback: try to wrap in a single JSON object manually
+            try:
+                parsed_response = [json.loads(raw_response)]
+            except:
+                print("⚠️ Could not parse model response. Skipping this iteration.")
+                continue 
+        # print("\n\nparsedResp",parsed_response)
+
+        for result in parsed_response:
+            step = result.get("step")
+            content = result.get("content")
+
+            if step == "START" or step == "PLAN":
+                print("\n\n",content)
+                continue
+
+            if step == "TOOL":
+                tool = result.get("tool")
+                tool_input = result.get("input")
+                tool_func = Available_tools.get(tool)
+
+                if not tool_func:
+                    print(f"⚠️ Unknown tool: {tool}")
+                    continue
+
+                # Inspect function signature
+                params = inspect.signature(tool_func).parameters
+
+                if len(params) == 0:
+                    # Tool takes no arguments
+                    tool_response = tool_func()
+                else:
+                    # Tool requires an input
+                    tool_response = tool_func(tool_input)
+
+                print(f"\n\ncalling tool {tool_func} , Got Response --> {tool_response} ")
+
+    
+                 # Safe encode the response
+                safe_output = json.dumps(tool_response, ensure_ascii=False)
+
+                tool_result_message = json.dumps({
+                    "step": "TOOL_RESULT",
+                    "tool": tool,
+                    "output": safe_output,
+                    "content": "Tool executed successfully. Now move to the Output step."
+                })
+
+
+
+                message_history.append({"role": "assistant", "content": tool_result_message})
+                continue
+            
+            if step == "TOOL_RESULT":
+                output = result.get("output")
+                print("Tool Result", output)
+                message_history.append({"role": "assistant", "content":output})
+                continue
+
+            if step == "OUTPUT":
+                print(f"\n\nFinal Answer {content}")
+                return content
+            
+model_response("give me the all available blogs on blogify ")
+
+# print(completion.choices[0].message)
+
+
+
